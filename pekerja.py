@@ -1,51 +1,57 @@
-import os, json, requests
+# HAYDEN V2 - PEKERJA
+import os, sqlite3, requests
 from dotenv import load_dotenv
 load_dotenv()
 
 GEMINI_KEYS = [os.getenv("GEMINI_KEY_1"), os.getenv("GEMINI_KEY_2")]
 GROQ_KEYS = [os.getenv("GROQ_KEY_1"), os.getenv("GROQ_KEY_2")]
-CLOUDFLARE_KEY = os.getenv("CLOUDFLARE_KEY")
-CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+CF_KEY = os.getenv("CLOUDFLARE_KEY")
+CF_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
 
 class Hayden:
     def __init__(self, otak_awal):
-        self.otak = otak_awal.copy()
-        self.ilmu = {}
-        if os.path.exists("memori.json"):
-            self.otak.update(json.load(open("memori.json", encoding="utf-8")))
-        if os.path.exists("ilmu.json"):
-            self.ilmu.update(json.load(open("ilmu.json", encoding="utf-8")))
+        self.history = []
+        self.db = sqlite3.connect("hayden.db", check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS ilmu (soalan TEXT PRIMARY KEY, jawapan TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS faham (ilmu TEXT)")
+        self.db.commit()
+        for k, v in otak_awal.items():
+            self.db.execute("INSERT OR IGNORE INTO ilmu VALUES (?,?)", (k, v))
+        self.db.commit()
 
-    def simpan(self):
-        json.dump(self.otak, open("memori.json", "w", encoding="utf-8"), indent=2, ensure_ascii=False)
-        json.dump(self.ilmu, open("ilmu.json", "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+    def count_ilmu(self):
+        return self.db.execute("SELECT COUNT(*) FROM ilmu").fetchone()[0]
+
+    def tengok_ilmu(self):
+        rows = self.db.execute("SELECT ilmu FROM faham ORDER BY rowid DESC LIMIT 20").fetchall()
+        return [r[0] for r in rows] or ["Belum ada lagi, borak la dulu"]
+
+    def lupa_semua(self):
+        self.db.execute("DELETE FROM ilmu")
+        self.db.execute("DELETE FROM faham")
+        self.db.commit()
 
     def belajar(self, soalan, jawapan):
-        self.otak[soalan.lower()] = jawapan
-        self.simpan()
+        self.db.execute("INSERT OR REPLACE INTO ilmu VALUES (?,?)", (soalan.lower(), jawapan))
+        self.db.commit()
         return "Ok dah belajar!"
 
-    def faham_maksud(self, cakap):
-        cakap = cakap.lower()
-        if any(k in cakap for k in ["lapar", "nak makan", "perut bunyi"]): return "lapar"
-        if any(k in cakap for k in ["penat", "letih", "ngantuk"]): return "penat"
-        if any(k in cakap for k in ["sedih", "stress", "down"]): return "sedih"
-        return None
+    def simpan_faham(self, teks):
+        if teks and len(teks) > 5:
+            self.db.execute("INSERT INTO faham VALUES (?)", (teks,))
+            self.db.commit()
 
-    def belajar_sendiri(self, soalan, jawapan):
-        try:
-            ilmu = self.tanya_gemini(f"Dari ni - User: '{soalan}', AI: '{jawapan}'. Apa 1 ilmu pendek nak ingat? Kalau takde, jawab TIADA.", GEMINI_KEYS[0])
-            if ilmu and "TIADA" not in ilmu.upper():
-                self.ilmu[soalan[:30]] = ilmu.strip()
-                self.simpan()
-        except: pass
-
-    def tanya_gemini(self, cakap, key):
+    def tanya_gemini(self, cakap, key, mode="jawab"):
         if not key: return None
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={key}"
-            data = {"contents": [{"parts": [{"text": f"Kau Hayden AI, kawan Adam. Cakap style Malaysia, pendek. Adam: {cakap}"}]}]}
-            r = requests.post(url, json=data, timeout=15)
+            if mode == "faham":
+                prompt = f"Perbualan: {cakap}. Apa 1 ilmu baru? Jawab 1 ayat je. Kalau takde jawab TIADA."
+            else:
+                ilmu = " | ".join(self.tengok_ilmu()[:5])
+                hist = " | ".join(self.history[-5:])
+                prompt = f"Kau Hayden V2, kawan Adam. Ilmu kau: {ilmu}. History: {hist}. Cakap style Malaysia, pendek, kelakar. Adam: {cakap}"
+            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=15)
             return r.json()["candidates"][0]["content"]["parts"][0]["text"]
         except: return None
 
@@ -58,28 +64,44 @@ class Hayden:
             return r.json()["choices"][0]["message"]["content"]
         except: return None
 
-    def tanya_cloudflare(self, cakap):
-        if not CLOUDFLARE_KEY or not CLOUDFLARE_ACCOUNT_ID: return None
+    def tanya_cf(self, cakap):
+        if not CF_KEY or not CF_ID: return None
         try:
-            r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-                headers={"Authorization": f"Bearer {CLOUDFLARE_KEY}", "Content-Type": "application/json"},
+            r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{CF_ID}/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                headers={"Authorization": f"Bearer {CF_KEY}", "Content-Type": "application/json"},
                 json={"messages": [{"role": "user", "content": cakap}]}, timeout=15)
             return r.json()["result"]["response"]
         except: return None
 
     def jawab(self, cakap):
-        cakap = cakap.lower()
-        if cakap in self.otak: return self.otak[cakap]
-        maksud = self.faham_maksud(cakap)
-        if maksud == "lapar": return "Pergi makan la Adam."
-        if maksud == "penat": return "Rehat la dulu Adam."
-        if maksud == "sedih": return "Kenapa Adam? Cerita la."
-        for key in GEMINI_KEYS:
-            j = self.tanya_gemini(cakap, key)
+        low = cakap.lower()
+        row = self.db.execute("SELECT jawapan FROM ilmu WHERE soalan=?", (low,)).fetchone()
+        if row:
+            self.history.append(f"Adam: {cakap} | Hayden: {row[0]}")
+            return row[0]
+        for k in GEMINI_KEYS:
+            j = self.tanya_gemini(cakap, k)
+            if j:
+                self.history.append(f"Adam: {cakap} | Hayden: {j}")
+                ilmu = self.tanya_gemini(f"Adam: {cakap} | Hayden: {j}", GEMINI_KEYS[0], mode="faham")
+                if ilmu and "TIADA" not in ilmu.upper():
+                    self.simpan_faham(ilmu.strip())
+                return j
+        for k in GROQ_KEYS:
+            j = self.tanya_groq(cakap, k)
             if j: return j
-        for key in GROQ_KEYS:
-            j = self.tanya_groq(cakap, key)
-            if j: return j
-        j = self.tanya_cloudflare(cakap)
+        j = self.tanya_cf(cakap)
         if j: return j
         return "Aku tak faham, ajar aku. Taip: ajar <ayat>"
+
+    def buat_gambar(self, prompt):
+        try:
+            if CF_KEY and CF_ID:
+                r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{CF_ID}/ai/run/@cf/bytedance/stable-diffusion-xl-lightning",
+                    headers={"Authorization": f"Bearer {CF_KEY}", "Content-Type": "application/json"},
+                    json={"prompt": prompt}, timeout=30)
+                if r.status_code == 200:
+                    open("gambar_hayden.png", "wb").write(r.content)
+                    return "Dah siap! Buka gambar_hayden.png"
+            return "Cloudflare gambar tak on lagi."
+        except: return "Gambar gagal."
