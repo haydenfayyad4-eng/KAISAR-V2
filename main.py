@@ -1,20 +1,33 @@
+# HAYDEN V2 - MAIN
 from pengetahuan import otak_awal
 from pekerja import Hayden
 
 hayden = Hayden(otak_awal)
-print("Hayden V2.1 dah hidup! Taip 'bye' untuk stop")
+print("Hayden V2 dah hidup!")
+print("Command: ajar | gambar | apa kau faham | lupa | bye")
 
 while True:
-    cakap = input("\nAdam: ").strip().lower()
-    if cakap == "bye":
-        hayden.simpan()
-        print("Hayden: Bye Adam!")
+    cakap = input("\nAdam: ").strip()
+    if not cakap: continue
+    low = cakap.lower()
+
+    if low == "bye":
+        print(f"Hayden: Bye Adam! Aku dah belajar {hayden.count_ilmu()} benda dari kau.")
         break
-    if cakap.startswith("ajar "):
-        benda = cakap.replace("ajar ", "")
-        jawapan = input("Hayden: Aku nak jawab apa? ")
-        print("Hayden: " + hayden.belajar(benda, jawapan))
+    if low == "apa kau faham":
+        for v in hayden.tengok_ilmu(): print(f" - {v}")
         continue
-    jawapan = hayden.jawab(cakap)
-    print("Hayden: " + jawapan)
-    hayden.belajar_sendiri(cakap, jawapan)
+    if low == "lupa":
+        hayden.lupa_semua()
+        print("Hayden: Ok aku dah lupa semua.")
+        continue
+    if low.startswith("ajar "):
+        benda = low.replace("ajar ", "")
+        j = input("Hayden: Aku nak jawab apa? ")
+        print("Hayden: " + hayden.belajar(benda, j))
+        continue
+    if low.startswith("gambar "):
+        print("Hayden: " + hayden.buat_gambar(cakap[7:]))
+        continue
+
+    print("Hayden: " + hayden.jawab(cakap))
