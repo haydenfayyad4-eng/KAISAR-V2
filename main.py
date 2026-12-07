@@ -1,17 +1,63 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, render_template_string
+import requests
+import json
+
 app = Flask(__name__)
 
-def jawab(cakap):
-    c = cakap.lower()
-    if "hai" in c or "hello" in c or "hi" in c:
-        return "Hai Adam! Hayden V2 dah masuk!"
-    if "kau siapa" in c:
-        return "Aku Hayden V2, kawan Adam."
-    if "bos siapa" in c:
-        return "Bos aku Adam la"
-    if "lapar" in c:
-        return "Pergi makan la Adam, jangan tahan lapar."
-    return "Aku faham sikit je lagi Adam, tapi aku tengah belajar!"
+# ===== PASTE KEY KAU KAT SINI - JANGAN SHARE KAT ORANG =====
+GEMINI_API_KEY = "PASTE_KEY_KAU_KAT_SINI"
+GROQ_API_KEY = "PASTE_KEY_KAU_KAT_SINI"
+CLOUDFLARE_API_KEY = "PASTE_KEY_KAU_KAT_SINI"
+CLOUDFLARE_ACCOUNT_ID = "PASTE_ACCOUNT_ID_KAU"
+# ============================================================
+
+# ===== FUNGSI CALL GEMINI =====
+def call_gemini(pesan):
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_API_KEY}"
+        data = {
+            "contents": [{"parts": [{"text": f"Kau adalah Hayden, kawan baik Adam. Cakap macam kawan, santai, guna Bahasa Melayu rojak. Jangan formal sangat. Soalan Adam: {pesan}"}]}]
+        }
+        r = requests.post(url, json=data, timeout=20)
+        hasil = r.json()
+        return hasil['candidates'][0]['content']['parts'][0]['text']
+    except Exception as e:
+        print("Gemini gagal:", e)
+        return None
+
+# ===== FUNGSI CALL GROQ =====
+def call_groq(pesan):
+    try:
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+        data = {
+            "model": "llama-3.3-70b-versatile",
+            "messages": [
+                {"role": "system", "content": "Kau adalah Hayden, kawan baik Adam. Cakap santai Bahasa Melayu rojak, macam kawan."},
+                {"role": "user", "content": pesan}
+            ]
+        }
+        r = requests.post(url, headers=headers, json=data, timeout=20)
+        hasil = r.json()
+        return hasil['choices'][0]['message']['content']
+    except Exception as e:
+        print("Groq gagal:", e)
+        return None
+
+# ===== FUNGSI CALL CLOUDFLARE =====
+def call_cloudflare(pesan):
+    try:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/meta/llama-3-8b-instruct"
+        headers = {"Authorization": f"Bearer {CLOUDFLARE_API_KEY}", "Content-Type": "application/json"}
+        data = {"messages": [{"role": "user", "content": pesan}]}
+        r = requests.post(url, headers=headers, json=data, timeout=20)
+        hasil = r.json()
+        return hasil['result']['response']
+    except Exception as e:
+        print("Cloudflare gagal:", e)
+        return None
+
+# ===== WEB HAYDEN - PURPLE + BIRU PEKAT + EMAS =====
 HTML = """
 <!DOCTYPE html>
 <html>
@@ -107,3 +153,32 @@ document.getElementById('inp').addEventListener('keypress', function(e){ if(e.ke
 </body>
 </html>
 """
+
+@app.route('/')
+def home():
+    return render_template_string(HTML)
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    pesan = request.json.get('message', '')
+    print("Adam:", pesan)
+
+    # 1. Cuba Gemini dulu
+    jawab = call_gemini(pesan)
+    if jawab:
+        return jsonify({"reply": jawab})
+
+    # 2. Kalau Gemini gagal, cuba Groq
+    jawab = call_groq(pesan)
+    if jawab:
+        return jsonify({"reply": jawab})
+
+    # 3. Kalau Groq gagal, cuba Cloudflare
+    jawab = call_cloudflare(pesan)
+    if jawab:
+        return jsonify({"reply": jawab})
+
+    return jsonify({"reply": "Aduh internet / API aku problem sikit ni Adam, cuba lagi jap."})
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=True)
